@@ -2,8 +2,11 @@
 
 - 상품: https://nol.yanolja.com/ticket/products/26016335  (goodsCode = 26016335)
 - 알림: 텔레그램 (BOT_TOKEN, CHAT_ID 환경변수)
+- 같은 잔여석은 다시 알리지 않고, 수량이 늘었거나 새로 생긴 등급만 알림
+  (지난 상태는 state.json 에 저장되고, 워크플로가 repo에 커밋해서 유지)
 - TEST_MODE=1 이면 텔레그램 연결 테스트 메시지만 보냄
 """
+import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -13,6 +16,7 @@ import requests
 GOODS_CODE = "26016335"
 PERF_URL = f"https://nol.yanolja.com/ticket/products/{GOODS_CODE}"
 API_URL = "https://nol.yanolja.com/ticket/products/api/remaining-seats"
+STATE_FILE = "state.json"
 
 # 모니터링할 회차: playSeq -> 표시 이름
 # ※ playSeq 번호와 날짜의 대응은 NOL 페이지에서 직접 확인해서 맞춰주세요.
@@ -48,8 +52,21 @@ def send_telegram(message: str) -> None:
     resp.raise_for_status()
 
 
+def load_state() -> dict:
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
+def save_state(state: dict) -> None:
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2, sort_keys=True)
+
+
 def check_remain(play_seq: str):
-    """회차별 잔여석 리스트 반환 (remainCnt > 0 인 것만). 조회 실패 시 None"""
+    """회차별 현재 잔여석 {등급키: (등급명, 수량)} 반환. 조회 실패 시 None"""
     try:
         resp = requests.get(
             API_URL,
@@ -59,8 +76,14 @@ def check_remain(play_seq: str):
         )
         print(f"[{play_seq}] HTTP {resp.status_code}")
         resp.raise_for_status()
-        seats = resp.json().get("remainSeat", [])
-        return [s for s in seats if int(s.get("remainCnt", 0) or 0) > 0]
+        result = {}
+        for s in resp.json().get("remainSeat", []):
+            cnt = int(s.get("remainCnt", 0) or 0)
+            if cnt > 0:
+                name = s.get("seatGradeName", "?")
+                key = str(s.get("seatGrade") or name)
+                result[key] = (name, cnt)
+        return result
     except Exception as e:
         print(f"[{play_seq}] 조회 오류: {e}")
         return None
@@ -75,28 +98,43 @@ def main() -> None:
         print("마지막 공연일이 지나 모니터링을 종료합니다.")
         return
 
-    available, failed = [], 0
+    old_state = load_state()
+    new_state = dict(old_state)  # 조회에 실패한 회차는 이전 상태 유지
+    alerts, failed = [], 0
+
     for play_seq, label in PLAYS.items():
-        remain = check_remain(play_seq)
-        if remain is None:
+        current = check_remain(play_seq)
+        if current is None:
             failed += 1
             continue
-        print(f"[{play_seq} {label}] 잔여석: {remain}")
-        if remain:
-            lines = [f"  ✅ {s.get('seatGradeName', '?')} - 잔여: {s.get('remainCnt')}석" for s in remain]
-            available.append(f"📅 {label}\n" + "\n".join(lines))
+        print(f"[{play_seq} {label}] 잔여석: {current}")
+
+        prev = old_state.get(play_seq, {})
+        lines = []
+        for key, (name, cnt) in current.items():
+            before = int(prev.get(key, 0))
+            if cnt > before:  # 새로 생겼거나 늘어난 경우만 알림
+                note = "신규" if before == 0 else f"{before}→{cnt}석으로 증가"
+                lines.append(f"  ✅ {name} - 잔여: {cnt}석 ({note})")
+        if lines:
+            alerts.append(f"📅 {label}\n" + "\n".join(lines))
+
+        # 현재 상태 저장 (줄어들거나 사라진 것도 반영해야 다시 생길 때 알림이 옴)
+        new_state[play_seq] = {key: cnt for key, (_, cnt) in current.items()}
 
     # 전부 조회 실패면 '매진'이 아니라 '조회 실패'로 표시하고 실행을 실패 처리
     if failed == len(PLAYS):
         print("모든 회차 조회 실패 - API 주소/차단 여부를 확인하세요 (매진 아님)")
         sys.exit(1)
 
-    if available:
-        msg = "🚨 DAY6 The Present 취소표 발생!\n\n" + "\n\n".join(available) + f"\n\n🔗 {PERF_URL}"
-        send_telegram(msg)
+    if alerts:
+        msg = "🚨 DAY6 The Present 취소표 발생!\n\n" + "\n\n".join(alerts) + f"\n\n🔗 {PERF_URL}"
+        send_telegram(msg)  # 전송 실패 시 예외 → 상태 저장 안 함 → 다음 실행에서 재시도
         print("텔레그램 알림 전송!")
     else:
-        print("모두 매진 상태")
+        print("새로 생기거나 늘어난 잔여석 없음 (알림 없음)")
+
+    save_state(new_state)
 
 
 if __name__ == "__main__":
