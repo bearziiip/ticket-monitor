@@ -2,7 +2,7 @@ name: DAY6 취소표 모니터
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # 10분마다 (UTC 기준이지만 간격 실행이라 상관없음)
+    - cron: "3,13,23,33,43,53 * * * *"
   workflow_dispatch:
     inputs:
       test:
