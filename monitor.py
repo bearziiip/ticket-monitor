@@ -101,7 +101,7 @@ def main() -> None:
 
     old_state = load_state()
     new_state = dict(old_state)  # 조회에 실패한 회차는 이전 상태 유지
-    alerts, failed = [], 0
+    alerts, summaries, failed = [], [], 0
 
     for play_seq, label in PLAYS.items():
         current = check_remain(play_seq)
@@ -117,6 +117,8 @@ def main() -> None:
             if cnt > before:  # 새로 생겼거나 늘어난 경우만 알림
                 note = "신규" if before == 0 else f"{before}→{cnt}석으로 증가"
                 lines.append(f"  ✅ {name} - 잔여: {cnt}석 ({note})")
+                short_date = " ".join(label.split()[:2])
+                summaries.append(f"{short_date} {name} {cnt}석")
         if lines:
             alerts.append(f"📅 {label}\n" + "\n".join(lines))
 
@@ -129,7 +131,15 @@ def main() -> None:
         sys.exit(1)
 
     if alerts:
-        msg = "🚨 DAY6 The Present 취소표 발생!\n\n" + "\n\n".join(alerts) + f"\n\n🔗 {PERF_URL}"
+        head = " / ".join(summaries[:2])
+        if len(summaries) > 2:
+            head += f" 외 {len(summaries) - 2}건"
+        msg = (
+            f"🚨 {head}\n\n"
+            "DAY6 The Present 취소표 발생!\n\n"
+            + "\n\n".join(alerts)
+            + f"\n\n🔗 {PERF_URL}"
+        )
         send_telegram(msg)  # 전송 실패 시 예외 → 상태 저장 안 함 → 다음 실행에서 재시도
         print("텔레그램 알림 전송!")
     else:
