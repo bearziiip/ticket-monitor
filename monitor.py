@@ -22,6 +22,7 @@ STATE_FILE = "state.json"
 # ※ playSeq 번호와 날짜의 대응은 NOL 페이지에서 직접 확인해서 맞춰주세요.
 PLAYS = {
     "001": "12월 18일(금) 19:00",
+    "002": "12월 19일(토) 18:00",
     "003": "12월 20일(일) 17:00",
 }
 
@@ -91,7 +92,7 @@ def check_remain(play_seq: str):
 
 def main() -> None:
     if os.environ.get("TEST_MODE") == "1":
-        send_telegram("✅ 취소표 알림봇 연결 테스트 성공!\nDAY6 The Present 12/18, 12/20 모니터링 준비 완료")
+        send_telegram("✅ 취소표 알림봇 연결 테스트 성공!\nDAY6 The Present 12/18, 12/19, 12/20 모니터링 준비 완료")
         return
 
     if datetime.now(KST) > END_AT:
